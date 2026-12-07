@@ -132,6 +132,15 @@
       <pre id="create-result" aria-live="polite"></pre>
     </div>
 
+    <div id="buyer-code-panel" hidden>
+      <h2>구매자 연결 코드</h2>
+      <p>담당 카마스터에게만 코드를 전달해 주세요. 재발급하면 이전 미사용 코드는 무효화됩니다.</p>
+      <button id="issue-code" type="button" disabled>연결 코드 발급</button>
+      <input id="buyer-code" aria-label="발급된 연결 코드" readonly autocomplete="off">
+      <button id="copy-code" type="button" disabled>연결 코드 복사</button>
+      <pre id="code-result" aria-live="polite"></pre>
+    </div>
+    <pre id="link-result" aria-live="polite"></pre>
     <hr>
 
     <h2>차량 조회 결과</h2>
@@ -164,6 +173,13 @@
     const deliveryInput = document.getElementById("expected-delivery");
     const messageInput = document.getElementById("vehicle-message");
 
+    const codePanel = document.getElementById("buyer-code-panel");
+    const issueButton = document.getElementById("issue-code");
+    const copyButton = document.getElementById("copy-code");
+    const codeInput = document.getElementById("buyer-code");
+    const codeResult = document.getElementById("code-result");
+    const linkResult = document.getElementById("link-result");
+
     let client;
     let currentUser = null;
     let currentRole = null;
@@ -175,11 +191,22 @@
       logoutButton.disabled = value;
       createButton.disabled =
         value || !currentUser || currentRole !== "master";
+      issueButton.disabled = value || !currentUser || currentRole !== "buyer";
+      copyButton.disabled = issueButton.disabled || !codeInput.value;
+      vehicleList.querySelectorAll(".link-control").forEach(function (el) {
+        el.disabled = value || !currentUser || currentRole !== "master";
+      });
     }
 
     function clearVehicleData() {
       rolePanel.hidden = true;
       createPanel.hidden = true;
+      codePanel.hidden = true;
+      codeInput.value = "";
+      codeResult.textContent = "";
+      linkResult.textContent = "";
+      issueButton.disabled = true;
+      copyButton.disabled = true;
 
       vehicleCount.textContent = "";
       vehicleList.replaceChildren();
@@ -292,6 +319,24 @@
             : "미등록"
         );
 
+        if (role === "master" && !vehicle.buyer_id) {
+          const input = document.createElement("input");
+          input.type = "text";
+          input.placeholder = "구매자 연결 코드 입력";
+          input.setAttribute("aria-label", "구매자 연결 코드");
+          input.autocomplete = "off";
+          input.className = "link-control";
+          input.disabled = busy;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "구매자 연결하기";
+          button.className = "link-control";
+          button.disabled = busy;
+          button.addEventListener("click", function () {
+            connectBuyer(vehicle, input);
+          });
+          card.append(input, button);
+        }
         vehicleList.appendChild(card);
       });
     }
@@ -331,6 +376,7 @@
       currentRole = data.role;
 
       createPanel.hidden = data.role !== "master";
+      codePanel.hidden = data.role !== "buyer";
 
       result.style.color = "green";
       result.textContent =
@@ -521,6 +567,65 @@
         setBusy(false);
       }
     });
+
+    issueButton.addEventListener("click", async function () {
+      if (busy || !currentUser || currentRole !== "buyer") return;
+      setBusy(true);
+      codeInput.value = "";
+      codeResult.textContent = "코드 발급 중...";
+      try {
+        const { data, error } = await client.rpc("issue_buyer_connection_code");
+        if (error) throw error;
+        if (typeof data !== "string" || !data) throw new Error("코드 응답 오류");
+        codeInput.value = data;
+        codeResult.textContent = "연결 코드 발급 성공";
+      } catch (error) {
+        codeResult.textContent = "발급 실패: " + error.message;
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    copyButton.addEventListener("click", async function () {
+      if (busy || currentRole !== "buyer" || !codeInput.value) return;
+      try {
+        await navigator.clipboard.writeText(codeInput.value);
+        codeResult.textContent = "연결 코드 복사 성공";
+      } catch (error) {
+        codeInput.select();
+        codeResult.textContent = "자동 복사 실패. 선택된 코드를 직접 복사해 주세요.";
+      }
+    });
+
+    async function connectBuyer(vehicle, input) {
+      if (busy || !currentUser || currentRole !== "master" || vehicle.buyer_id) return;
+      const code = input.value.trim();
+      if (!code) {
+        linkResult.textContent = "구매자 연결 코드를 입력해 주세요.";
+        return;
+      }
+      if (!window.confirm(vehicle.car_name + " / " + vehicle.customer_name + " 차량을 이 코드의 구매자에게 연결하시겠습니까?")) return;
+      setBusy(true);
+      linkResult.textContent = "구매자 연결 중...";
+      let connected = false;
+      try {
+        const { error } = await client.rpc("connect_vehicle_buyer", {
+          p_vehicle_id: vehicle.id,
+          p_code: code
+        });
+        if (error) throw error;
+        connected = true;
+        input.value = "";
+        await loadVehicles(currentUser, currentRole);
+        linkResult.textContent = "구매자 연결 성공 / 차량 목록 갱신 성공";
+      } catch (error) {
+        linkResult.textContent = connected
+          ? "연결은 완료되었으나 목록 갱신 실패. 다시 로그인해 확인해 주세요."
+          : "연결 요청 실패: " + error.message + " / 재시도 전 차량 상태를 확인해 주세요.";
+      } finally {
+        setBusy(false);
+      }
+    }
 
     initialize();
   </script>
