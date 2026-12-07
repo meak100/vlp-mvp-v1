@@ -1,14 +1,15 @@
+
 <!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VLP 사용자 역할 테스트</title>
+  <title>VLP 실제 차량 조회 테스트</title>
   <style>
     body {
       font-family: sans-serif;
       max-width: 440px;
-      margin: 50px auto;
+      margin: 40px auto;
       padding: 20px;
     }
     input, button {
@@ -25,6 +26,9 @@
       border-radius: 6px;
       cursor: pointer;
     }
+    button:disabled {
+      opacity: 0.5;
+    }
     pre {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -35,11 +39,32 @@
       border-radius: 8px;
       margin-top: 20px;
     }
+    .vehicle-card {
+      background: white;
+      border: 1px solid #dce5ea;
+      border-radius: 10px;
+      padding: 16px;
+      margin-top: 12px;
+    }
+    .vehicle-card h3 {
+      margin: 0 0 14px;
+      color: #0b6e8a;
+    }
+    .vehicle-card p {
+      font-size: 14px;
+      line-height: 1.6;
+      margin: 8px 0;
+      overflow-wrap: anywhere;
+    }
+    .vehicle-count {
+      font-weight: bold;
+      color: #0b6e8a;
+    }
   </style>
 </head>
 <body>
 
-  <h1>VLP 사용자 역할 테스트</h1>
+  <h1>VLP 실제 차량 조회 테스트</h1>
 
   <pre id="connection">서버 연결 확인 중...</pre>
 
@@ -59,6 +84,12 @@
   <div id="role-panel" hidden>
     <h2 id="role-title"></h2>
     <p id="role-description"></p>
+
+    <hr>
+
+    <h2>차량 조회 결과</h2>
+    <p id="vehicle-count" class="vehicle-count"></p>
+    <div id="vehicle-list"></div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -73,11 +104,120 @@
     const loginButton = document.getElementById("login");
     const logoutButton = document.getElementById("logout");
     const rolePanel = document.getElementById("role-panel");
+    const vehicleCount = document.getElementById("vehicle-count");
+    const vehicleList = document.getElementById("vehicle-list");
 
     let client;
 
-    async function showRole(user) {
+    function clearVehicleData() {
       rolePanel.hidden = true;
+      vehicleCount.textContent = "";
+      vehicleList.replaceChildren();
+    }
+
+    function addVehicleField(card, label, value) {
+      const p = document.createElement("p");
+      const strong = document.createElement("strong");
+
+      strong.textContent = label + ": ";
+
+      p.appendChild(strong);
+      p.appendChild(
+        document.createTextNode(
+          value === null || value === undefined || value === ""
+            ? "미등록"
+            : String(value)
+        )
+      );
+
+      card.appendChild(p);
+    }
+
+    async function loadVehicles(user, role) {
+      vehicleList.replaceChildren();
+      vehicleCount.textContent = "차량 조회 중...";
+
+      let query = client
+        .from("vehicles")
+        .select(
+          "id, master_id, buyer_id, car_name, " +
+          "customer_name, stage, expected_delivery, " +
+          "message, updated_at"
+        );
+
+      if (role === "buyer") {
+        query = query.eq("buyer_id", user.id);
+      } else if (role === "master") {
+        query = query.eq("master_id", user.id);
+      } else {
+        throw new Error("허용되지 않은 사용자 역할입니다.");
+      }
+
+      const { data, error } = await query
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+
+      const vehicles = data || [];
+
+      vehicleCount.textContent =
+        "조회된 차량: " + vehicles.length + "대";
+
+      if (vehicles.length === 0) {
+        const empty = document.createElement("p");
+        empty.textContent = "조회 가능한 차량이 없습니다.";
+        vehicleList.appendChild(empty);
+        return;
+      }
+
+      vehicles.forEach(function (vehicle) {
+        const card = document.createElement("div");
+        card.className = "vehicle-card";
+
+        const title = document.createElement("h3");
+        title.textContent = vehicle.car_name || "차량명 미등록";
+        card.appendChild(title);
+
+        addVehicleField(
+          card, "고객명", vehicle.customer_name
+        );
+
+        addVehicleField(
+          card,
+          "진행 단계",
+          vehicle.stage == null
+            ? "미등록"
+            : vehicle.stage + "단계"
+        );
+
+        addVehicleField(
+          card, "예상 인도일", vehicle.expected_delivery
+        );
+
+        addVehicleField(
+          card, "안내 메시지", vehicle.message
+        );
+
+        addVehicleField(
+          card,
+          "구매자 연결",
+          vehicle.buyer_id ? "연결 완료" : "미연결"
+        );
+
+        addVehicleField(
+          card,
+          "최종 업데이트",
+          vehicle.updated_at
+            ? new Date(vehicle.updated_at).toLocaleString("ko-KR")
+            : "미등록"
+        );
+
+        vehicleList.appendChild(card);
+      });
+    }
+
+    async function showRole(user) {
+      clearVehicleData();
 
       const { data, error } = await client
         .from("profiles")
@@ -105,11 +245,14 @@
         throw new Error("허용되지 않은 사용자 역할입니다.");
       }
 
+      await loadVehicles(user, data.role);
+
       result.style.color = "green";
       result.textContent =
         "로그인 및 역할 확인 성공\n" +
         "이메일: " + user.email + "\n" +
-        "사용자 역할: " + data.role;
+        "사용자 역할: " + data.role + "\n" +
+        "실제 차량 데이터 조회 성공";
 
       rolePanel.hidden = false;
     }
@@ -155,7 +298,8 @@
     }
 
     loginButton.addEventListener("click", async function () {
-      rolePanel.hidden = true;
+      clearVehicleData();
+      result.textContent = "";
       loginButton.disabled = true;
       logoutButton.disabled = true;
 
@@ -176,10 +320,10 @@
         await showRole(data.user);
 
       } catch (error) {
-        rolePanel.hidden = true;
+        clearVehicleData();
         result.style.color = "red";
         result.textContent =
-          "로그인 또는 역할 확인 실패: " + error.message;
+          "로그인, 역할 또는 차량 조회 실패: " + error.message;
 
       } finally {
         passwordInput.value = "";
@@ -191,7 +335,7 @@
     logoutButton.addEventListener("click", async function () {
       loginButton.disabled = true;
       logoutButton.disabled = true;
-      rolePanel.hidden = true;
+      clearVehicleData();
 
       try {
         const { error } = await client.auth.signOut();
