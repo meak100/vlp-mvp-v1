@@ -1,10 +1,9 @@
- 
 <!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VLP 로그인 테스트</title>
+  <title>VLP 사용자 역할 테스트</title>
   <style>
     body {
       font-family: sans-serif;
@@ -30,56 +29,107 @@
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
+    #role-panel {
+      background: #f0f7fa;
+      padding: 20px;
+      border-radius: 8px;
+      margin-top: 20px;
+    }
   </style>
 </head>
 <body>
 
-  <h1>VLP 로그인 테스트</h1>
+  <h1>VLP 사용자 역할 테스트</h1>
+
   <pre id="connection">서버 연결 확인 중...</pre>
 
-  <form id="loginForm">
-    <label for="email">이메일</label>
-    <input id="email" type="email"
-      value="buyer@example.com" required>
+  <label for="email">이메일</label>
+  <input id="email" type="email"
+    value="buyer@example.com">
 
-    <label for="password">비밀번호</label>
-    <input id="password" type="password"
-      placeholder="비밀번호 입력" required>
+  <label for="password">비밀번호</label>
+  <input id="password" type="password"
+    placeholder="비밀번호 입력">
 
-    <button id="loginButton" type="submit" disabled>
-      로그인
-    </button>
-  </form>
+  <button id="login" disabled>로그인</button>
+  <button id="logout" disabled>로그아웃</button>
 
-  <button id="logoutButton" type="button" disabled>
-    로그아웃
-  </button>
+  <pre id="result"></pre>
 
-  <pre id="result" aria-live="polite"></pre>
+  <div id="role-panel" hidden>
+    <h2 id="role-title"></h2>
+    <p id="role-description"></p>
+  </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="adapters/supabase.js"></script>
   <script src="supabase-config.js"></script>
 
   <script>
-    var client;
-    var connection = document.getElementById("connection");
-    var result = document.getElementById("result");
-    var loginButton = document.getElementById("loginButton");
-    var logoutButton = document.getElementById("logoutButton");
+    const connection = document.getElementById("connection");
+    const result = document.getElementById("result");
+    const emailInput = document.getElementById("email");
+    const passwordInput = document.getElementById("password");
+    const loginButton = document.getElementById("login");
+    const logoutButton = document.getElementById("logout");
+    const rolePanel = document.getElementById("role-panel");
+
+    let client;
+
+    async function showRole(user) {
+      rolePanel.hidden = true;
+
+      const { data, error } = await client
+        .from("profiles")
+        .select("id, role")
+        .eq("id", user.id)
+        .single();
+
+      if (error) throw error;
+
+      if (data.role === "buyer") {
+        document.getElementById("role-title").textContent =
+          "구매자 화면";
+
+        document.getElementById("role-description").textContent =
+          "내 차량의 출고 및 인도 진행 상황을 확인합니다.";
+
+      } else if (data.role === "master") {
+        document.getElementById("role-title").textContent =
+          "카마스터 화면";
+
+        document.getElementById("role-description").textContent =
+          "담당 고객의 차량을 등록하고 진행 상황을 관리합니다.";
+
+      } else {
+        throw new Error("허용되지 않은 사용자 역할입니다.");
+      }
+
+      result.style.color = "green";
+      result.textContent =
+        "로그인 및 역할 확인 성공\n" +
+        "이메일: " + user.email + "\n" +
+        "사용자 역할: " + data.role;
+
+      rolePanel.hidden = false;
+    }
 
     async function initialize() {
       try {
-        var config = window.VLP.supabaseConfig;
+        const config = window.VLP.supabaseConfig;
 
-        window.VLP.adapters.supabase.init(
+        client = window.supabase.createClient(
           config.url,
-          config.publishableKey
+          config.publishableKey,
+          {
+            auth: {
+              persistSession: false,
+              autoRefreshToken: false
+            }
+          }
         );
 
-        client = window.VLP.adapters.supabase.getClient();
-
-        var response = await fetch(
+        const response = await fetch(
           config.url + "/auth/v1/settings",
           {
             headers: {
@@ -100,56 +150,53 @@
 
       } catch (error) {
         connection.style.color = "red";
-        connection.textContent =
-          "연결 실패: " + error.message;
+        connection.textContent = error.message;
       }
     }
 
-    document.getElementById("loginForm")
-      .addEventListener("submit", async function (event) {
-        event.preventDefault();
+    loginButton.addEventListener("click", async function () {
+      rolePanel.hidden = true;
+      loginButton.disabled = true;
+      logoutButton.disabled = true;
 
-        var email = document.getElementById("email").value.trim();
-        var passwordInput = document.getElementById("password");
+      try {
+        const { error: signOutError } =
+          await client.auth.signOut({ scope: "local" });
 
-        loginButton.disabled = true;
-        logoutButton.disabled = true;
-        result.textContent = "로그인 확인 중...";
+        if (signOutError) throw signOutError;
 
-        try {
-          var response = await client.auth.signInWithPassword({
-            email: email,
+        const { data, error } =
+          await client.auth.signInWithPassword({
+            email: emailInput.value.trim(),
             password: passwordInput.value
           });
 
-          if (response.error) {
-            throw response.error;
-          }
+        if (error) throw error;
 
-          result.style.color = "green";
-          result.textContent =
-            "로그인 성공\n" +
-            "이메일: " + response.data.user.email + "\n" +
-            "사용자 ID: " + response.data.user.id;
+        await showRole(data.user);
 
-        } catch (error) {
-          result.style.color = "red";
-          result.textContent =
-            "로그인 실패: " + error.message;
-        } finally {
-          passwordInput.value = "";
-          loginButton.disabled = false;
-          logoutButton.disabled = false;
-        }
-      });
+      } catch (error) {
+        rolePanel.hidden = true;
+        result.style.color = "red";
+        result.textContent =
+          "로그인 또는 역할 확인 실패: " + error.message;
+
+      } finally {
+        passwordInput.value = "";
+        loginButton.disabled = false;
+        logoutButton.disabled = false;
+      }
+    });
 
     logoutButton.addEventListener("click", async function () {
-      try {
-        var response = await client.auth.signOut();
+      loginButton.disabled = true;
+      logoutButton.disabled = true;
+      rolePanel.hidden = true;
 
-        if (response.error) {
-          throw response.error;
-        }
+      try {
+        const { error } = await client.auth.signOut();
+
+        if (error) throw error;
 
         result.style.color = "green";
         result.textContent = "로그아웃 성공";
@@ -157,6 +204,11 @@
       } catch (error) {
         result.style.color = "red";
         result.textContent = error.message;
+
+      } finally {
+        passwordInput.value = "";
+        loginButton.disabled = false;
+        logoutButton.disabled = false;
       }
     });
 
