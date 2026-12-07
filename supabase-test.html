@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VLP 실제 차량 조회 테스트</title>
+  <title>VLP 차량 등록 및 조회 테스트</title>
   <style>
     body {
       font-family: sans-serif;
@@ -12,7 +12,7 @@
       margin: 40px auto;
       padding: 20px;
     }
-    input, button {
+    input, button, textarea {
       box-sizing: border-box;
       width: 100%;
       padding: 12px;
@@ -28,6 +28,7 @@
     }
     button:disabled {
       opacity: 0.5;
+      cursor: not-allowed;
     }
     pre {
       white-space: pre-wrap;
@@ -38,6 +39,13 @@
       padding: 20px;
       border-radius: 8px;
       margin-top: 20px;
+    }
+    #create-panel {
+      background: white;
+      border: 1px solid #dce5ea;
+      border-radius: 10px;
+      padding: 16px;
+      margin: 16px 0;
     }
     .vehicle-card {
       background: white;
@@ -60,11 +68,19 @@
       font-weight: bold;
       color: #0b6e8a;
     }
+    label {
+      display: block;
+      margin-top: 8px;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 80px;
+    }
   </style>
 </head>
 <body>
 
-  <h1>VLP 실제 차량 조회 테스트</h1>
+  <h1>VLP 차량 등록 및 조회 테스트</h1>
 
   <pre id="connection">서버 연결 확인 중...</pre>
 
@@ -84,6 +100,37 @@
   <div id="role-panel" hidden>
     <h2 id="role-title"></h2>
     <p id="role-description"></p>
+
+    <div id="create-panel" hidden>
+      <h2>신규 차량 등록</h2>
+
+      <form id="create-form">
+
+        <label for="car-name">차량명 (필수)</label>
+        <input id="car-name" type="text"
+          placeholder="예: 제네시스 GV80" required>
+
+        <label for="customer-name">고객명 (필수)</label>
+        <input id="customer-name" type="text"
+          placeholder="고객명 입력" required>
+
+        <label for="expected-delivery">예상 인도일</label>
+        <input id="expected-delivery" type="date">
+
+        <label for="vehicle-message">고객 안내 메시지</label>
+        <textarea id="vehicle-message"
+          placeholder="미입력 시 기본 메시지가 저장됩니다."></textarea>
+
+        <p>최초 진행 단계: 1단계 (차량 출고 완료)</p>
+
+        <button id="create-button" type="submit" disabled>
+          신규 차량 등록
+        </button>
+
+      </form>
+
+      <pre id="create-result" aria-live="polite"></pre>
+    </div>
 
     <hr>
 
@@ -107,12 +154,42 @@
     const vehicleCount = document.getElementById("vehicle-count");
     const vehicleList = document.getElementById("vehicle-list");
 
+    const createPanel = document.getElementById("create-panel");
+    const createForm = document.getElementById("create-form");
+    const createButton = document.getElementById("create-button");
+    const createResult = document.getElementById("create-result");
+
+    const carNameInput = document.getElementById("car-name");
+    const customerNameInput = document.getElementById("customer-name");
+    const deliveryInput = document.getElementById("expected-delivery");
+    const messageInput = document.getElementById("vehicle-message");
+
     let client;
+    let currentUser = null;
+    let currentRole = null;
+    let busy = false;
+
+    function setBusy(value) {
+      busy = value;
+      loginButton.disabled = value;
+      logoutButton.disabled = value;
+      createButton.disabled =
+        value || !currentUser || currentRole !== "master";
+    }
 
     function clearVehicleData() {
       rolePanel.hidden = true;
+      createPanel.hidden = true;
+
       vehicleCount.textContent = "";
       vehicleList.replaceChildren();
+
+      createForm.reset();
+      createResult.textContent = "";
+      createButton.disabled = true;
+
+      currentUser = null;
+      currentRole = null;
     }
 
     function addVehicleField(card, label, value) {
@@ -156,7 +233,10 @@
       const { data, error } = await query
         .order("created_at", { ascending: false });
 
-      if (error) throw error;
+      if (error) {
+        vehicleCount.textContent = "차량 조회 실패";
+        throw error;
+      }
 
       const vehicles = data || [];
 
@@ -247,6 +327,11 @@
 
       await loadVehicles(user, data.role);
 
+      currentUser = user;
+      currentRole = data.role;
+
+      createPanel.hidden = data.role !== "master";
+
       result.style.color = "green";
       result.textContent =
         "로그인 및 역할 확인 성공\n" +
@@ -288,8 +373,7 @@
         connection.style.color = "green";
         connection.textContent = "Supabase 서버 연결 성공";
 
-        loginButton.disabled = false;
-        logoutButton.disabled = false;
+        setBusy(false);
 
       } catch (error) {
         connection.style.color = "red";
@@ -298,10 +382,11 @@
     }
 
     loginButton.addEventListener("click", async function () {
+      if (busy) return;
+
       clearVehicleData();
       result.textContent = "";
-      loginButton.disabled = true;
-      logoutButton.disabled = true;
+      setBusy(true);
 
       try {
         const { error: signOutError } =
@@ -321,24 +406,29 @@
 
       } catch (error) {
         clearVehicleData();
+
+        await client.auth.signOut({ scope: "local" })
+          .catch(function () {});
+
         result.style.color = "red";
         result.textContent =
           "로그인, 역할 또는 차량 조회 실패: " + error.message;
 
       } finally {
         passwordInput.value = "";
-        loginButton.disabled = false;
-        logoutButton.disabled = false;
+        setBusy(false);
       }
     });
 
     logoutButton.addEventListener("click", async function () {
-      loginButton.disabled = true;
-      logoutButton.disabled = true;
+      if (busy) return;
+
+      setBusy(true);
       clearVehicleData();
 
       try {
-        const { error } = await client.auth.signOut();
+        const { error } =
+          await client.auth.signOut({ scope: "local" });
 
         if (error) throw error;
 
@@ -351,8 +441,84 @@
 
       } finally {
         passwordInput.value = "";
-        loginButton.disabled = false;
-        logoutButton.disabled = false;
+        setBusy(false);
+      }
+    });
+
+    createForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+
+      if (busy) return;
+
+      if (!currentUser || currentRole !== "master") {
+        createResult.style.color = "red";
+        createResult.textContent =
+          "카마스터만 차량을 등록할 수 있습니다.";
+        return;
+      }
+
+      const carName = carNameInput.value.trim();
+      const customerName = customerNameInput.value.trim();
+      const expectedDelivery = deliveryInput.value || null;
+      const message = messageInput.value.trim() || null;
+
+      if (!carName || !customerName) {
+        createResult.style.color = "red";
+        createResult.textContent =
+          "차량명과 고객명을 입력해 주세요.";
+        return;
+      }
+
+      setBusy(true);
+
+      createResult.style.color = "#0b6e8a";
+      createResult.textContent = "차량 등록 중...";
+
+      let created = false;
+
+      try {
+        const { data, error } = await client.rpc(
+          "create_vehicle",
+          {
+            p_car_name: carName,
+            p_customer_name: customerName,
+            p_expected_delivery: expectedDelivery,
+            p_message: message
+          }
+        );
+
+        if (error) throw error;
+
+        created = true;
+
+        createForm.reset();
+
+        createResult.style.color = "green";
+        createResult.textContent =
+          "차량 등록 성공\n" +
+          "등록 차량 ID: " + data;
+
+        await loadVehicles(currentUser, currentRole);
+
+        createResult.textContent +=
+          "\n차량 목록 갱신 성공";
+
+      } catch (error) {
+        createResult.style.color = "red";
+
+        if (created) {
+          createResult.textContent =
+            "차량은 등록되었으나 목록 갱신에 실패했습니다.\n" +
+            "중복 등록하지 말고 다시 로그인해 확인해 주세요.\n" +
+            error.message;
+        } else {
+          createResult.textContent =
+            "차량 등록 요청 오류: " + error.message +
+            "\n재등록하기 전에 차량 목록을 확인해 주세요.";
+        }
+
+      } finally {
+        setBusy(false);
       }
     });
 
