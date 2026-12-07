@@ -1,22 +1,74 @@
+ 
 <!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VLP Supabase 연결 테스트</title>
+  <title>VLP 로그인 테스트</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 440px;
+      margin: 50px auto;
+      padding: 20px;
+    }
+    input, button {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 12px;
+      margin: 8px 0;
+      font-size: 16px;
+    }
+    button {
+      background: #0b6e8a;
+      color: white;
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
 </head>
 <body>
-  <h1>VLP Supabase 연결 테스트</h1>
-  <pre id="result">연결 확인 중...</pre>
+
+  <h1>VLP 로그인 테스트</h1>
+  <pre id="connection">서버 연결 확인 중...</pre>
+
+  <form id="loginForm">
+    <label for="email">이메일</label>
+    <input id="email" type="email"
+      value="buyer@example.com" required>
+
+    <label for="password">비밀번호</label>
+    <input id="password" type="password"
+      placeholder="비밀번호 입력" required>
+
+    <button id="loginButton" type="submit" disabled>
+      로그인
+    </button>
+  </form>
+
+  <button id="logoutButton" type="button" disabled>
+    로그아웃
+  </button>
+
+  <pre id="result" aria-live="polite"></pre>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="adapters/supabase.js"></script>
   <script src="supabase-config.js"></script>
 
   <script>
-    async function testConnection() {
-      var result = document.getElementById("result");
+    var client;
+    var connection = document.getElementById("connection");
+    var result = document.getElementById("result");
+    var loginButton = document.getElementById("loginButton");
+    var logoutButton = document.getElementById("logoutButton");
 
+    async function initialize() {
       try {
         var config = window.VLP.supabaseConfig;
 
@@ -24,6 +76,8 @@
           config.url,
           config.publishableKey
         );
+
+        client = window.VLP.adapters.supabase.getClient();
 
         var response = await fetch(
           config.url + "/auth/v1/settings",
@@ -38,22 +92,76 @@
           throw new Error("HTTP " + response.status);
         }
 
-        result.textContent =
-          "SDK 초기화 성공\n" +
-          "Supabase 서버 연결 성공\n" +
-          "HTTP 상태: " + response.status;
+        connection.style.color = "green";
+        connection.textContent = "Supabase 서버 연결 성공";
 
-        result.style.color = "green";
+        loginButton.disabled = false;
+        logoutButton.disabled = false;
 
       } catch (error) {
-        result.textContent =
-          "연결 테스트 실패\n" + error.message;
-
-        result.style.color = "red";
+        connection.style.color = "red";
+        connection.textContent =
+          "연결 실패: " + error.message;
       }
     }
 
-    testConnection();
+    document.getElementById("loginForm")
+      .addEventListener("submit", async function (event) {
+        event.preventDefault();
+
+        var email = document.getElementById("email").value.trim();
+        var passwordInput = document.getElementById("password");
+
+        loginButton.disabled = true;
+        logoutButton.disabled = true;
+        result.textContent = "로그인 확인 중...";
+
+        try {
+          var response = await client.auth.signInWithPassword({
+            email: email,
+            password: passwordInput.value
+          });
+
+          if (response.error) {
+            throw response.error;
+          }
+
+          result.style.color = "green";
+          result.textContent =
+            "로그인 성공\n" +
+            "이메일: " + response.data.user.email + "\n" +
+            "사용자 ID: " + response.data.user.id;
+
+        } catch (error) {
+          result.style.color = "red";
+          result.textContent =
+            "로그인 실패: " + error.message;
+        } finally {
+          passwordInput.value = "";
+          loginButton.disabled = false;
+          logoutButton.disabled = false;
+        }
+      });
+
+    logoutButton.addEventListener("click", async function () {
+      try {
+        var response = await client.auth.signOut();
+
+        if (response.error) {
+          throw response.error;
+        }
+
+        result.style.color = "green";
+        result.textContent = "로그아웃 성공";
+
+      } catch (error) {
+        result.style.color = "red";
+        result.textContent = error.message;
+      }
+    });
+
+    initialize();
   </script>
+
 </body>
 </html>
