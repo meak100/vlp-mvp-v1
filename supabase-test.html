@@ -431,6 +431,16 @@
     function appendProgressControls(card, vehicle) {
       const panel = document.createElement("div");
       panel.className = "progress-panel";
+      const currentStage = Number(vehicle.stage);
+      if (currentStage === 7) {
+        const completed = document.createElement("p");
+        completed.textContent = "✓ 고객 차량 인도가 완료되었습니다. 진행 상황은 변경할 수 없습니다.";
+        completed.style.color = "#0b6e8a";
+        completed.style.fontWeight = "bold";
+        panel.appendChild(completed);
+        card.appendChild(panel);
+        return;
+      }
       const heading = document.createElement("h4");
       heading.textContent = "차량 진행 상황 변경";
       const select = document.createElement("select");
@@ -439,6 +449,7 @@
       stages.forEach(function (name, i) {
         const option = document.createElement("option");
         option.value = String(i + 1);
+        option.disabled = i + 1 < currentStage;
         option.textContent = (i + 1) + "단계 - " + name;
         select.appendChild(option);
       });
@@ -482,10 +493,26 @@
       card.appendChild(panel);
     }
 
+    function progressErrorMessage(error) {
+      const text = String(error?.message || "");
+      if (/Vehicle not found or access denied/i.test(text)) return "차량을 찾을 수 없거나 현재 상태에서는 변경할 수 없습니다.";
+      if (/Login required/i.test(text)) return "로그인이 필요합니다.";
+      if (/Car master permission required/i.test(text)) return "카마스터 권한이 필요합니다.";
+      if (/Invalid vehicle stage/i.test(text)) return "유효하지 않은 진행 단계입니다.";
+      if (/backward|previous stage/i.test(text)) return "이전 단계로 변경할 수 없습니다.";
+      if (/completed|already delivered/i.test(text)) return "인도 완료 차량은 변경할 수 없습니다.";
+      console.error("Vehicle progress error", error);
+      return "저장 요청을 처리하지 못했습니다.";
+    }
+
     async function saveProgress(vehicle, select, message, status, photos) {
       if (busy || !currentUser || currentRole !== "master" || vehicle.master_id !== currentUser.id) return;
       const stage = Number(select.value);
       const text = message.value.trim();
+      if (Number(vehicle.stage) === 7 || stage < Number(vehicle.stage)) {
+        status.textContent = "인도 완료 차량 또는 이전 단계로는 변경할 수 없습니다.";
+        return;
+      }
       if (!Number.isInteger(stage) || stage < 1 || stage > 7 || !text) {
         status.textContent = "진행 단계와 안내 메시지를 입력해 주세요.";
         return;
@@ -530,7 +557,7 @@
         progressResult.style.color = "red";
         progressResult.textContent = saved
           ? "저장은 완료되었으나 목록 갱신 실패. 다시 로그인해 주세요."
-          : "저장 요청 오류: " + error.message + " / 재시도 전 차량 상태를 확인해 주세요.";
+          : "저장 요청 오류: " + progressErrorMessage(error) + " / 재시도 전 차량 상태를 확인해 주세요.";
         status.textContent = progressResult.textContent;
       } finally {
         setBusy(false);
