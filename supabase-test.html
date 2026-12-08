@@ -80,6 +80,15 @@
       resize: vertical;
       min-height: 80px;
     }
+    .timeline { border-top: 1px solid #dce5ea; margin-top: 18px; padding-top: 12px; }
+    .timeline ol { list-style: none; padding: 0 0 0 12px; margin: 12px 0; }
+    .timeline li { position: relative; border-left: 2px solid #dce5ea; padding: 0 0 18px 18px; overflow-wrap: anywhere; }
+    .timeline li::before { content: ""; position: absolute; left: -7px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: #0b6e8a; }
+    .timeline li.pending::before { background: #aab8bf; }
+    .timeline li.pending { color: #64748b; }
+    .timeline li.current { border-left-color: #0b6e8a; }
+    .timeline time { display: block; font-size: 12px; color: #64748b; margin-top: 4px; }
+    .timeline img { display: block; width: 100%; border-radius: 8px; margin: 6px 0; }
   </style>
 </head>
 <body>
@@ -348,40 +357,74 @@
         }
         if (role === "master") appendProgressControls(card, vehicle);
         vehicleList.appendChild(card);
-        await appendSavedPhotos(card, vehicle);
+        await appendTimeline(card, vehicle);
       }
     }
 
-    async function appendSavedPhotos(card, vehicle) {
-      const panel = document.createElement("div");
+    async function appendTimeline(card, vehicle) {
+      const panel = document.createElement("section");
+      panel.className = "timeline";
+      const title = document.createElement("h4");
+      title.textContent = "차량 진행 타임라인";
+      panel.appendChild(title);
       card.appendChild(panel);
       try {
         const { data, error } = await client.from("vehicle_updates")
-          .select("stage, photo_paths, created_at").eq("vehicle_id", vehicle.id)
-          .order("created_at", { ascending: false });
+          .select("id, stage, message, photo_paths, created_at")
+          .eq("vehicle_id", vehicle.id)
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true });
         if (error) throw error;
-        for (const update of data || []) {
-          if (!update.photo_paths || !update.photo_paths.length) continue;
-          const heading = document.createElement("p");
-          heading.textContent = update.stage + "단계 사진 · " + new Date(update.created_at).toLocaleString("ko-KR");
-          panel.appendChild(heading);
-          for (const path of update.photo_paths) {
+        const updates = data || [];
+        const list = document.createElement("ol");
+        panel.appendChild(list);
+        if (!updates.length) {
+          const empty = document.createElement("p");
+          empty.textContent = "등록된 진행 이력이 없습니다.";
+          panel.insertBefore(empty, list);
+        }
+        for (const [index, update] of updates.entries()) {
+          const item = document.createElement("li");
+          const current = index === updates.length - 1 && Number(update.stage) === Number(vehicle.stage);
+          if (current) item.className = "current";
+          const heading = document.createElement("strong");
+          heading.textContent = update.stage + "단계 · " + (stages[update.stage - 1] || "진행 상황") + (current ? " (현재 단계)" : "");
+          const time = document.createElement("time");
+          time.textContent = new Date(update.created_at).toLocaleString("ko-KR");
+          item.append(heading, time);
+          if (update.message) {
+            const message = document.createElement("p");
+            message.textContent = update.message;
+            item.appendChild(message);
+          }
+          list.appendChild(item);
+          for (const path of update.photo_paths || []) {
             if (typeof path !== "string" || !path.startsWith(vehicle.id + "/")) continue;
             const { data: signed, error: photoError } = await client.storage.from("vehicle-photos").createSignedUrl(path, 300);
-            if (photoError || !signed) {
-              panel.appendChild(document.createTextNode("사진 조회 실패 "));
+            if (photoError || !signed || !signed.signedUrl) {
+              item.appendChild(document.createTextNode("사진 조회 실패 "));
               continue;
             }
             const img = document.createElement("img");
             img.src = signed.signedUrl;
-            img.alt = "차량 진행 사진";
-            img.style.cssText = "width:100%;border-radius:8px;margin:4px 0;";
+            img.alt = update.stage + "단계 차량 진행 사진";
             img.referrerPolicy = "no-referrer";
-            panel.appendChild(img);
+            img.addEventListener("error", function () {
+              img.replaceWith(document.createTextNode("사진 표시 실패. 다시 로그인해 확인해 주세요."));
+            });
+            item.appendChild(img);
           }
         }
+        for (let stage = Number(vehicle.stage) + 1; stage <= stages.length; stage++) {
+          const item = document.createElement("li");
+          item.className = "pending";
+          item.textContent = stage + "단계 · " + stages[stage - 1] + " (진행 예정)";
+          list.appendChild(item);
+        }
       } catch (error) {
-        panel.textContent = "사진 이력 조회 실패: " + error.message;
+        const warning = document.createElement("p");
+        warning.textContent = "진행 이력 조회 실패: " + error.message;
+        panel.appendChild(warning);
       }
     }
 
