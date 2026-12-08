@@ -286,7 +286,7 @@
         return;
       }
 
-      vehicles.forEach(function (vehicle) {
+      for (const vehicle of vehicles) {
         const card = document.createElement("div");
         card.className = "vehicle-card";
 
@@ -348,7 +348,41 @@
         }
         if (role === "master") appendProgressControls(card, vehicle);
         vehicleList.appendChild(card);
-      });
+        await appendSavedPhotos(card, vehicle);
+      }
+    }
+
+    async function appendSavedPhotos(card, vehicle) {
+      const panel = document.createElement("div");
+      card.appendChild(panel);
+      try {
+        const { data, error } = await client.from("vehicle_updates")
+          .select("stage, photo_paths, created_at").eq("vehicle_id", vehicle.id)
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        for (const update of data || []) {
+          if (!update.photo_paths || !update.photo_paths.length) continue;
+          const heading = document.createElement("p");
+          heading.textContent = update.stage + "단계 사진 · " + new Date(update.created_at).toLocaleString("ko-KR");
+          panel.appendChild(heading);
+          for (const path of update.photo_paths) {
+            if (typeof path !== "string" || !path.startsWith(vehicle.id + "/")) continue;
+            const { data: signed, error: photoError } = await client.storage.from("vehicle-photos").createSignedUrl(path, 300);
+            if (photoError || !signed) {
+              panel.appendChild(document.createTextNode("사진 조회 실패 "));
+              continue;
+            }
+            const img = document.createElement("img");
+            img.src = signed.signedUrl;
+            img.alt = "차량 진행 사진";
+            img.style.cssText = "width:100%;border-radius:8px;margin:4px 0;";
+            img.referrerPolicy = "no-referrer";
+            panel.appendChild(img);
+          }
+        }
+      } catch (error) {
+        panel.textContent = "사진 이력 조회 실패: " + error.message;
+      }
     }
 
     function appendProgressControls(card, vehicle) {
@@ -377,15 +411,23 @@
       button.textContent = "진행 상황 저장";
       const status = document.createElement("p");
       status.setAttribute("aria-live", "polite");
-      [select, message, button].forEach(function (el) { el.disabled = busy; });
+      const photoLabel = document.createElement("label");
+      photoLabel.textContent = "차량 사진 첨부 (선택, 최대 3장 / 장당 10MB)";
+      const photos = document.createElement("input");
+      photos.type = "file";
+      photos.multiple = true;
+      photos.accept = "image/jpeg,image/png,image/webp";
+      photos.className = "progress-control";
+      photoLabel.appendChild(photos);
+      [select, message, photos, button].forEach(function (el) { el.disabled = busy; });
       button.addEventListener("click", function () {
-        saveProgress(vehicle, select, message, status);
+        saveProgress(vehicle, select, message, status, photos);
       });
-      panel.append(heading, select, message, button, status);
+      panel.append(heading, select, message, photoLabel, button, status);
       card.appendChild(panel);
     }
 
-    async function saveProgress(vehicle, select, message, status) {
+    async function saveProgress(vehicle, select, message, status, photos) {
       if (busy || !currentUser || currentRole !== "master" || vehicle.master_id !== currentUser.id) return;
       const stage = Number(select.value);
       const text = message.value.trim();
@@ -393,17 +435,33 @@
         status.textContent = "진행 단계와 안내 메시지를 입력해 주세요.";
         return;
       }
+      const files = Array.from(photos.files || []);
+      const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+      if (files.length > 3 || files.some(f => !extensions[f.type] || f.size > 10485760 || !f.size)) {
+        status.textContent = "JPG, PNG, WEBP 사진을 최대 3장, 장당 10MB 이하로 선택해 주세요.";
+        return;
+      }
       if (!window.confirm(vehicle.car_name + " 차량의 진행 상황을 " + stage + "단계로 저장하시겠습니까?")) return;
       setBusy(true);
       progressResult.textContent = "";
       status.textContent = "저장 중...";
       let saved = false;
+      let rpcStarted = false;
+      const paths = [];
       try {
+        for (const file of files) {
+          status.textContent = "사진 업로드 중...";
+          const path = vehicle.id + "/" + crypto.randomUUID() + "." + extensions[file.type];
+          const { error: uploadError } = await client.storage.from("vehicle-photos").upload(path, file, { contentType: file.type, upsert: false });
+          if (uploadError) throw uploadError;
+          paths.push(path);
+        }
+        rpcStarted = true;
         const { error } = await client.rpc("save_vehicle_progress", {
           p_vehicle_id: vehicle.id,
           p_stage: stage,
           p_message: text,
-          p_photo_paths: []
+          p_photo_paths: paths
         });
         if (error) throw error;
         saved = true;
@@ -411,6 +469,9 @@
         progressResult.style.color = "green";
         progressResult.textContent = vehicle.car_name + " / 진행 상황 저장 성공 / 차량 목록 갱신 성공";
       } catch (error) {
+        if (!rpcStarted && paths.length) {
+          try { await client.storage.from("vehicle-photos").remove(paths); } catch (_) {}
+        }
         progressResult.style.color = "red";
         progressResult.textContent = saved
           ? "저장은 완료되었으나 목록 갱신 실패. 다시 로그인해 주세요."
