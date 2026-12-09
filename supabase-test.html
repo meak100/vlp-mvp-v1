@@ -383,36 +383,50 @@
           empty.textContent = "등록된 진행 이력이 없습니다.";
           panel.insertBefore(empty, list);
         }
-        for (const [index, update] of updates.entries()) {
+        const groups = new Map();
+        for (const update of updates) {
+          const stage = Number(update.stage);
+          if (!groups.has(stage)) groups.set(stage, []);
+          groups.get(stage).push(update);
+        }
+        for (const [stage, records] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
           const item = document.createElement("li");
-          const current = index === updates.length - 1 && Number(update.stage) === Number(vehicle.stage);
+          const current = stage === Number(vehicle.stage);
           if (current) item.className = "current";
           const heading = document.createElement("strong");
-          heading.textContent = update.stage + "단계 · " + (stages[update.stage - 1] || "진행 상황") + (current ? " (현재 단계)" : "");
-          const time = document.createElement("time");
-          time.textContent = new Date(update.created_at).toLocaleString("ko-KR");
-          item.append(heading, time);
-          if (update.message) {
-            const message = document.createElement("p");
-            message.textContent = update.message;
-            item.appendChild(message);
-          }
+          heading.textContent = stage + "단계 · " + (stages[stage - 1] || "진행 상황") + (current ? " (현재 단계)" : "");
+          item.appendChild(heading);
           list.appendChild(item);
-          for (const path of update.photo_paths || []) {
-            if (typeof path !== "string" || !path.startsWith(vehicle.id + "/")) continue;
-            const { data: signed, error: photoError } = await client.storage.from("vehicle-photos").createSignedUrl(path, 300);
-            if (photoError || !signed || !signed.signedUrl) {
-              item.appendChild(document.createTextNode("사진 조회 실패 "));
-              continue;
+          for (const [index, update] of records.entries()) {
+            const entry = document.createElement("div");
+            if (index > 0) {
+              entry.style.cssText = "border-top:1px solid #dce5ea;margin-top:12px;padding-top:8px;";
             }
-            const img = document.createElement("img");
-            img.src = signed.signedUrl;
-            img.alt = update.stage + "단계 차량 진행 사진";
-            img.referrerPolicy = "no-referrer";
-            img.addEventListener("error", function () {
-              img.replaceWith(document.createTextNode("사진 표시 실패. 다시 로그인해 확인해 주세요."));
-            });
-            item.appendChild(img);
+            const time = document.createElement("time");
+            time.textContent = new Date(update.created_at).toLocaleString("ko-KR");
+            entry.appendChild(time);
+            if (update.message) {
+              const message = document.createElement("p");
+              message.textContent = update.message;
+              entry.appendChild(message);
+            }
+            item.appendChild(entry);
+            for (const path of update.photo_paths || []) {
+              if (typeof path !== "string" || !path.startsWith(vehicle.id + "/")) continue;
+              const { data: signed, error: photoError } = await client.storage.from("vehicle-photos").createSignedUrl(path, 300);
+              if (photoError || !signed || !signed.signedUrl) {
+                entry.appendChild(document.createTextNode("사진 조회 실패 "));
+                continue;
+              }
+              const img = document.createElement("img");
+              img.src = signed.signedUrl;
+              img.alt = update.stage + "단계 차량 진행 사진";
+              img.referrerPolicy = "no-referrer";
+              img.addEventListener("error", function () {
+                img.replaceWith(document.createTextNode("사진 표시 실패. 다시 로그인해 확인해 주세요."));
+              });
+              entry.appendChild(img);
+            }
           }
         }
         for (let stage = Number(vehicle.stage) + 1; stage <= stages.length; stage++) {
